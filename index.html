@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Custom LED Single Fade</title>
+    <style>
+        body { font-family: -apple-system, sans-serif; text-align: center; background: #121212; color: #fff; padding: 20px; }
+        .btn { background: #007bff; color: white; border: none; padding: 15px 40px; font-size: 18px; border-radius: 30px; cursor: pointer; margin: 20px; box-shadow: 0 4px 15px rgba(0,123,255,0.4); }
+        .btn:active { transform: scale(0.98); }
+        .container { display: none; margin-top: 30px; }
+        .control-group { margin: 25px 0; background: #1e1e1e; padding: 20px; border-radius: 15px; }
+        label { display: block; margin-bottom: 10px; font-weight: bold; font-size: 14px; color: #aaa; text-transform: uppercase; }
+        select { background: #333; color: white; border: 1px solid #555; padding: 12px; width: 80%; max-width: 300px; border-radius: 8px; font-size: 16px; }
+        input[type=range] { width: 80%; max-width: 300px; accent-color: #007bff; }
+        .status { color: #28a745; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <h1>LED Controller</h1>
+    <p id="statusTxt">Ensure your lights are powered on and disconnected from Lotus Lantern.</p>
+    <button id="connectBtn" class="btn" onclick="connectToLED()">Connect to Lights</button>
+
+    <div id="controls" class="container">
+        <p class="status">✓ Connected to Hardware</p>
+        
+        <div class="control-group">
+            <label for="fadeColor">Select Single Fade Color</label>
+            <select id="fadeColor" onchange="sendFadeCommand()">
+                <option value="0x4b">Fade Red Only</option>
+                <option value="0x4c">Fade Green Only</option>
+                <option value="0x4d">Fade Blue Only</option>
+                <option value="0x4e">Fade Yellow Only</option>
+                <option value="0x4f">Fade Cyan Only</option>
+                <option value="0x50">Fade Magenta Only</option>
+                <option value="0x51">Fade White Only</option>
+            </select>
+        </div>
+
+        <div class="control-group">
+            <label for="speedSlider">Fade Speed</label>
+            <input type="range" id="speedSlider" min="1" max="100" value="50" onchange="sendSpeedCommand()">
+        </div>
+        
+        <button class="btn" style="background:#dc3545; box-shadow:none;" onclick="powerOff()">Turn Off</button>
+    </div>
+
+    <script>
+        let ledCharacteristic = null;
+
+        // Standard UUIDs for generic ELK-BLEDOM / Lotus Lantern Bluetooth chips
+        const SERVICE_UUID = "0000fff0-0000-1000-8000-00805f9b34fb";
+        const CHARACTERISTIC_UUID = "0000fff3-0000-1000-8000-00805f9b34fb";
+
+        async function connectToLED() {
+            try {
+                document.getElementById('statusTxt').innerText = "Scanning for devices...";
+                
+                // Request the generic hardware controller
+                const device = await navigator.bluetooth.requestDevice({
+                    filters: [
+                        { namePrefix: 'ELK-' }, 
+                        { namePrefix: 'BLEDOM' },
+                        { namePrefix: 'LED' }
+                    ],
+                    optionalServices: [SERVICE_UUID]
+                });
+
+                const server = await device.gatt.connect();
+                const service = await server.getPrimaryService(SERVICE_UUID);
+                ledCharacteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+
+                document.getElementById('connectBtn').style.display = 'none';
+                document.getElementById('statusTxt').style.display = 'none';
+                document.getElementById('controls').style.display = 'block';
+                
+                // Initialize defaults
+                sendFadeCommand();
+            } catch (error) {
+                document.getElementById('statusTxt').innerText = "Connection failed. Make sure Bluetooth is active and try again.";
+                console.error(error);
+            }
+        }
+
+        async function sendFadeCommand() {
+            if (!ledCharacteristic) return;
+            
+            const selectedHexValue = document.getElementById('fadeColor').value;
+            const modeByte = parseInt(selectedHexValue, 16);
+
+            // The Lotus Lantern hardware protocol uses a 9-byte structure for raw effects:
+            // [0x7E, 0x05, 0x03, MODE, SPEED, 0x00, 0xEF]
+            const speed = 101 - document.getElementById('speedSlider').value; // Invert slider because lower number = faster hardware response
+            const payload = new Uint8Array([0x7E, 0x05, 0x03, modeByte, speed, 0x00, 0xEF]);
+
+            try {
+                await ledCharacteristic.writeValue(payload);
+            } catch (err) {
+                console.error("Failed to write fade command:", err);
+            }
+        }
+
+        async function sendSpeedCommand() {
+            // Re-trigger the fade command with the fresh speed calculation
+            sendFadeCommand();
+        }
+
+        async function powerOff() {
+            if (!ledCharacteristic) return;
+            // Native off-switch raw instruction hex command array
+            const powerOffPayload = new Uint8Array([0x7E, 0x04, 0x04, 0x00, 0x00, 0x00, 0xEF]);
+            await ledCharacteristic.writeValue(powerOffPayload);
+        }
+    </script>
+</body>
+</html>
+
